@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>B站视频下载器</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="../icons/icon32.png" alt="" />
+      <div>
+        <h1>B站视频下载器</h1>
+        <p>Edge / Chromium · DASH 取流</p>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <button id="open" class="primary">在当前视频页打开下载面板</button>
+    <p id="tip" class="tip"></p>
+
+    <section class="card">
+      <label for="maxQn">默认画质上限</label>
+      <select id="maxQn">
+        <option value="0">自动（最高可用）</option>
+        <option value="127">8K 超高清</option>
+        <option value="126">杜比视界</option>
+        <option value="125">HDR 真彩</option>
+        <option value="120">4K 超清</option>
+        <option value="116">1080P60</option>
+        <option value="112">1080P+</option>
+        <option value="80">1080P 高清</option>
+        <option value="74">720P60</option>
+        <option value="64">720P 高清</option>
+        <option value="32">480P 清晰</option>
+        <option value="16">360P 流畅</option>
+      </select>
+
+      <label class="check">
+        <input type="checkbox" id="autoFallback" />
+        <span>下载器被拦时自动走页内保存</span>
+      </label>
+
+      <label class="check">
+        <input type="checkbox" id="autoOpen" />
+        <span>进视频页自动弹出面板</span>
+      </label>
+    </section>
+
+    <section class="card help">
+      <h2>流程</h2>
+      <ol>
+        <li>打开任意 <code>bilibili.com/video/BV…</code> 页面</li>
+        <li>点右下角「下载」按钮，选画质与音轨</li>
+        <li>画面、声音各下一个 <code>.m4s</code>，再用 ffmpeg 合并</li>
+      </ol>
+      <p class="muted">合并命令面板里一键复制；没有 ffmpeg 就导出 <code>.bat</code>，用 curl 直下。</p>
+    </section>
+  </main>
+
+  <footer>
+    <span id="status" class="status"></span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

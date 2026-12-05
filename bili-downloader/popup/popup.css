@@ -1,0 +1,105 @@
+:root {
+  --pink: #fb7299;
+  --pink-soft: #ff9ab7;
+  --bg: #16171b;
+  --card: #20222a;
+  --line: #2e313c;
+  --text: #e9eaf0;
+  --dim: #9298a6;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  width: 340px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+}
+
+header {
+  padding: 12px 14px;
+  background: linear-gradient(135deg, #24262f, #1b1d23);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand img { width: 32px; height: 32px; border-radius: 8px; }
+.brand h1 { margin: 0; font-size: 14px; font-weight: 700; }
+.brand p { margin: 2px 0 0; font-size: 11px; color: var(--dim); }
+
+main { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+
+button.primary {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--pink), var(--pink-soft));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.primary:hover { filter: brightness(1.07); }
+button.primary:disabled { opacity: .5; cursor: not-allowed; }
+
+.tip { margin: 0; font-size: 11px; color: var(--dim); line-height: 1.5; }
+.tip.warn { color: #ffb35c; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card > label {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+select {
+  width: 100%;
+  padding: 7px 8px;
+  background: #191b21;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  outline: none;
+}
+select:focus { border-color: var(--pink); }
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+label.check input { accent-color: var(--pink); }
+
+.help h2 { margin: 0; font-size: 12px; color: var(--dim); font-weight: 600; }
+.help ol { margin: 0; padding-left: 18px; line-height: 1.7; font-size: 12px; }
+.help code {
+  background: #15161b;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-family: Consolas, monospace;
+}
+.help .muted { margin: 0; font-size: 11px; color: var(--dim); line-height: 1.5; }
+
+footer {
+  padding: 8px 14px 12px;
+  border-top: 1px solid var(--line);
+}
+.status { font-size: 11px; color: var(--pink); }

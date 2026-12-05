@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "B站视频下载器 · Edge",
-  "version": "1.0.0",
-  "description": "在 B 站视频页一键解析并下载 DASH 音视频流，支持画质/音质选择、单文件 MP4、ffmpeg 合并命令一键复制。",
+  "version": "1.1.1",
+  "description": "在 B 站视频页一键下载：下载 MP4 或只下载音频，自动换 CDN 线路、自动兜底。",
   "minimum_chrome_version": "111",
   "permissions": [
     "downloads",
@@ -50,7 +50,9 @@
         "*://www.bilibili.com/medialist/play/*",
         "*://www.bilibili.com/cheese/play/*"
       ],
-      "js": ["content/page-hook.js"],
+      "js": [
+        "content/page-hook.js"
+      ],
       "world": "MAIN",
       "run_at": "document_start",
       "all_frames": false
@@ -63,7 +65,10 @@
         "*://www.bilibili.com/medialist/play/*",
         "*://www.bilibili.com/cheese/play/*"
       ],
-      "js": ["content/content.js"],
+      "js": [
+        "content/urlorder.js",
+        "content/content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }

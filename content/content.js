@@ -1,8 +1,8 @@
 /* ============================================================
  * B站视频下载器 · 内容脚本（UI 层）
  * 在视频页右下角放一个下载按钮，点开弹出面板：
- *   选画质 / 选音轨 → 交给后台用下载器落盘
- *   或走页内 blob 保存、单文件 MP4、复制 ffmpeg 合并命令、导出 .bat
+ *   选画质 / 选音轨 → 下载 MP4，或只下载音频
+ *   失败时自动走页内 blob 保存兜底
  * ============================================================ */
 (function () {
   'use strict';
@@ -187,16 +187,8 @@
               <select class="asel"></select>
             </div>
             <div class="btns">
-              <button class="b p dl">下载画面+声音</button>
-              <button class="b ps">页内保存</button>
-            </div>
-            <div class="btns">
-              <button class="b single">单文件 MP4</button>
-              <button class="b cmd">复制合并命令</button>
-            </div>
-            <div class="btns">
-              <button class="b bat">导出 .bat 脚本</button>
-              <button class="b re">重新解析</button>
+              <button class="b p single">下载 MP4</button>
+              <button class="b audio">只下载音频</button>
             </div>
             <div class="hint"></div>
             <pre class="log"></pre>
@@ -216,23 +208,15 @@
       asel: q('.asel'),
       hint: q('.hint'),
       log: q('.log'),
-      btnDl: q('.dl'),
-      btnPs: q('.ps'),
-      btnSingle: q('.single'),
-      btnCmd: q('.cmd'),
-      btnBat: q('.bat'),
-      btnRe: q('.re'),
+      btnMp4: q('.single'),
+      btnAudio: q('.audio'),
       fab: q('.fab')
     };
 
     ui.fab.addEventListener('click', toggle);
     root.querySelector('.x').addEventListener('click', () => ui.panel.classList.add('hidden'));
-    ui.btnDl.addEventListener('click', doDownload);
-    ui.btnPs.addEventListener('click', () => pageSave('both'));
-    ui.btnSingle.addEventListener('click', doSingleFile);
-    ui.btnCmd.addEventListener('click', copyCommand);
-    ui.btnBat.addEventListener('click', exportBat);
-    ui.btnRe.addEventListener('click', () => load(true));
+    ui.btnMp4.addEventListener('click', doSingleFile);
+    ui.btnAudio.addEventListener('click', doAudioOnly);
 
     document.documentElement.appendChild(host);
     return ui;
@@ -262,7 +246,7 @@
 
   function setBusy(busy) {
     if (!ui) return;
-    [ui.btnDl, ui.btnPs, ui.btnSingle, ui.btnCmd, ui.btnBat, ui.btnRe].forEach((b) => {
+    [ui.btnMp4, ui.btnAudio].forEach((b) => {
       b.disabled = !!busy;
     });
   }
@@ -282,7 +266,7 @@
       render();
       const d = data.duration ? ' · ' + fmtDuration(data.duration) : '';
       log('解析成功：' + ctx.title + d, 'ok');
-      if (!data.videos.length && !data.durl.length) log('没有取到 DASH 流，试试重新解析或登录账号', 'bad');
+      if (!data.videos.length && !data.durl.length) log('没有取到可用流，登录账号后刷新页面再试', 'bad');
     } catch (e) {
       log('解析失败：' + e.message, 'bad');
       log('常见原因：未登录 / 大会员内容 / 页面还没加载完（刷新再点）');
@@ -383,8 +367,8 @@
   function hintText() {
     if (!ctx) return '';
     const bits = [];
-    if (ctx.pages > 1) bits.push('本视频共 ' + ctx.pages + ' P，当前是 P' + ctx.page + '（切 P 后重新解析）');
-    bits.push('画面和声音是两个文件，下载后用 ffmpeg 合并成一个 MP4');
+    if (ctx.pages > 1) bits.push('本视频共 ' + ctx.pages + ' P，当前是 P' + ctx.page);
+    bits.push('下载 MP4 得到整段视频；只下载音频得到 .m4a，双击就能听');
     return bits.join('；');
   }
 
@@ -410,7 +394,7 @@
 
   /* ---------------- 下载（走扩展下载器） ---------------- */
   async function doDownload() {
-    if (!data) return log('还没解析到地址，点“重新解析”', 'bad');
+    if (!data) return log('还没解析到地址，刷新页面再试', 'bad');
     if (submitting) return;
     const v = pickVideo();
     const a = pickAudio();
@@ -453,6 +437,11 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || msg.type !== 'dl-event') return;
     if (msg.status === 'complete') {
+      if (/\.(htm|html)$/i.test(msg.filename || '')) {
+        log('✘ 下到的是网页不是音视频（' + msg.filename + '），CDN 把请求拦了，改用备用通道…', 'bad');
+        if (prefs.autoFallback) autoFallbackSave(msg.requested || msg.filename);
+        return;
+      }
       if (msg.kind === 'video') lastFiles.video = msg.filename;
       if (msg.kind === 'audio') lastFiles.audio = msg.filename;
       log('✔ 已保存：' + msg.filename, 'ok');
@@ -462,17 +451,16 @@
     } else if (msg.status === 'error') {
       log('✘ 失败：' + msg.filename + '（' + reasonText(msg.error) + '）', 'bad');
       if (prefs.autoFallback) {
-        log('改走页内保存通道重试…');
+        log('自动改用备用通道保存…');
         autoFallbackSave(msg.requested || msg.filename);
-      } else {
-        log('可点“页内保存”重试，或“导出 .bat 脚本”用 curl 下');
       }
     }
   });
 
   function reasonText(reason) {
     const r = String(reason || '');
-    if (r.indexOf('FORBIDDEN') >= 0 || r.indexOf('403') >= 0) return 'CDN 拒绝访问(403)，试着点“导出 .bat 脚本”';
+    if (r.indexOf('FORBIDDEN') >= 0 || r.indexOf('403') >= 0) return 'CDN 拒绝访问(403)，等一分钟或刷新页面换个新地址';
+    if (r.indexOf('567') >= 0) return 'CDN 限流(567)，等一分钟再试';
     if (r.indexOf('NETWORK') >= 0) return '网络中断';
     if (r.indexOf('SERVER') >= 0) return '服务器异常 ' + r;
     if (r.indexOf('USER_CANCELED') >= 0) return '被取消';
@@ -490,77 +478,184 @@
     if (!data) return;
     const v = pickVideo();
     const a = pickAudio();
-    const target = [v, a].filter(Boolean).find((s) => {
+    let target = [v, a].filter(Boolean).find((s) => {
       const name = streamFilename(s);
       return name === filename || filename.indexOf(name) === 0;
     });
+    if (!target) {
+      if (/\.mp4$/i.test(filename || '')) target = v || a;
+      else if (/音频|_audio|\.m4a$/i.test(filename || '')) target = a || v;
+      else target = v || a;
+    }
     if (!target) return;
     try {
-      await saveStreamInPage(target, filename);
+      const name = target.kind === 'audio'
+        ? safeName(ctx ? ctx.title : 'bilibili') + '_音频.m4a'
+        : streamFilename(target);
+      await saveStreamInPage(target, name);
     } catch (e) {
-      log('页内保存也失败：' + e.message, 'bad');
+      log('备用通道也失败：' + e.message, 'bad');
     }
   }
 
-  /* ---------------- 页内保存 ---------------- */
-  async function pageSave(which) {
-    if (!data) return log('还没解析到地址', 'bad');
-    const v = pickVideo();
-    const a = pickAudio();
-    const list = [];
-    if (v) list.push(v);
-    if (a) list.push(a);
-    if (!list.length) return log('请选择画面或音轨', 'bad');
-
-    setBusy(true);
-    for (const s of list) {
-      try {
-        await saveStreamInPage(s, streamFilename(s));
-      } catch (e) {
-        log(e.message, 'bad');
-      }
-    }
-    setBusy(false);
-  }
-
+  /* ---------------- 备用通道：页内 fetch 落盘 ---------------- */
   async function saveStreamInPage(s, filename) {
-    log('页内保存：' + filename + '（整段读进内存后落盘）');
+    log('备用通道保存：' + filename + '（整段读进内存后落盘）');
     const r = await callPage('blobsave', { urls: s.urls, filename: filename }, 30 * 60 * 1000);
-    log('✔ 页内保存完成：' + r.filename + '（' + (r.bytes / 1048576).toFixed(1) + ' MB）', 'ok');
+    log('✔ 备用通道保存完成：' + r.filename + '（' + (r.bytes / 1048576).toFixed(1) + ' MB）', 'ok');
     if (s.kind === 'video') lastFiles.video = r.filename;
     if (s.kind === 'audio') lastFiles.audio = r.filename;
     return r;
   }
 
-  /* ---------------- 单文件 MP4（durl） ---------------- */
-  async function doSingleFile() {
-    if (!ctx) return log('还没解析到地址', 'bad');
-    setBusy(true);
-    log('尝试取单文件 MP4（无声音分离，清晰度通常≤720P）…');
+  /* ---------------- 挑一条真能下出音视频的地址 ---------------- */
+  const UO = (typeof window !== 'undefined' && window.BILI_URLORDER) || null;
+
+  /* 交给下载器：upos 优先（有 DNR 补 Referer） */
+  function orderForDownload(urls) {
+    return UO ? UO.forDownload(urls) : (urls || []).slice();
+  }
+
+  /* 页内 fetch：P2P 边缘节点优先（带 ACAO，最容易被浏览器放行） */
+  function orderForPageSave(urls) {
+    return UO ? UO.forPageSave(urls) : (urls || []).slice();
+  }
+
+  function hostList(urls) {
+    return (urls || []).map((u) => (UO ? UO.hostOf(u) : u)).join('、');
+  }
+
+  async function resolveDownloadUrl(stream) {
+    const urls = orderForPageSave(stream.urls);
+    let items = [];
     try {
-      const r = await callPage('playurl', { qn: 64, fnval: 0, platform: 'html5' });
+      const r = await callPage('probe', { urls: urls }, 20000);
+      items = (r && r.items) || [];
+    } catch (e) {
+      items = [];
+    }
+    const hit = items.find((i) => i.media);
+    if (hit) return { url: hit.url, urls: urls, ok: true, probed: items };
+    return { url: urls[0], urls: urls, ok: false, probed: items };
+  }
+
+  function probeSummary(probed) {
+    if (!probed || !probed.length) return '';
+    return probed.map((p) => {
+      const host = (p.url.match(/^https?:\/\/([^/:]+)/) || [])[1] || '?';
+      const t = p.type || (p.status ? 'HTTP ' + p.status : '无响应');
+      return host + '→' + (p.media ? '可下' : t);
+    }).join('；');
+  }
+
+  /* ---------------- 下载 MP4 ---------------- */
+  async function doSingleFile() {
+    if (!ctx && !data) return log('还没解析到地址，刷新页面再试', 'bad');
+    if (submitting) return;
+    submitting = true;
+    setBusy(true);
+    log('正在取 MP4 直链…');
+    try {
+      const qn = prefs.maxQn > 0 ? prefs.maxQn : 120;
+      const r = await callPage('playurl', { qn: qn, fnval: 0, platform: 'html5' });
       const durls = (r.data && r.data.durl) || [];
-      if (!durls.length) {
-        log('这条视频没有单文件流（新版稿件基本都是 DASH），用“下载画面+声音”', 'bad');
+      if (durls.length) {
+        const title = safeName((r.ctx && r.ctx.title) || (ctx && ctx.title));
+        log('正在探测 MP4 直链…');
+        const probe = await resolveDownloadUrl({ urls: durls[0].urls });
+        if (!probe.ok) {
+          log('直链不是视频（' + (probeSummary(probe.probed) || '无响应') + '），改用备用通道…', 'bad');
+          await saveStreamInPage({ kind: 'video', urls: probe.urls }, title + '.mp4');
+          return;
+        }
+        const items = durls.map((d, i) => ({
+          url: i === 0 ? probe.url : d.urls[0],
+          urls: i === 0 ? probe.urls : orderForDownload(d.urls),
+          filename: title + (durls.length > 1 ? '_part' + (i + 1) : '') + '.mp4',
+          kind: 'video'
+        }));
+        const res = await chrome.runtime.sendMessage({ type: 'dl', pageUrl: location.href, items: items });
+        if (!res || !res.ok) throw new Error((res && res.error) || '下载未启动');
+        lastFiles.video = items[0].filename;
+        const q = r.data && r.data.quality ? '（' + qnLabel(r.data.quality) + '）' : '';
+        log('✔ 已提交 MP4 下载' + q + '：' + items.map((i) => i.filename).join(' ｜ '), 'ok');
         return;
       }
-      const items = durls.map((d, i) => ({
-        url: d.urls[0],
-        urls: d.urls,
-        filename: safeName(r.ctx.title) + (durls.length > 1 ? '_part' + (i + 1) : '') + '.mp4',
-        kind: 'video'
-      }));
-      const res = await chrome.runtime.sendMessage({ type: 'dl', pageUrl: location.href, items: items });
-      if (!res || !res.ok) throw new Error((res && res.error) || '下载未启动');
-      log('已提交单文件下载：' + items.map((i) => i.filename).join(' ｜ '), 'ok');
+      log('这条视频没有合并直链，改为下载画面 + 声音');
+      await doDownload();
+      await copyCommand();
     } catch (e) {
-      log('单文件失败：' + e.message, 'bad');
+      log('下载 MP4 失败：' + e.message, 'bad');
     } finally {
+      submitting = false;
       setBusy(false);
     }
   }
 
-  /* ---------------- ffmpeg / 脚本 ---------------- */
+  /* ---------------- 只下载音频 ---------------- */
+  async function doAudioOnly() {
+    if (submitting) return;
+    submitting = true;
+    setBusy(true);
+    try {
+      /* 每次重新取一次 playurl：URL 里的 deadline/签名只在短时间内有效，
+         复用页面加载时那批地址，正是 403 / 567 最常见的成因 */
+      log('正在重新取音轨地址（换一批新 token）…');
+      let r = null;
+      try {
+        r = await callPage('playurl', { qn: prefs.maxQn > 0 ? prefs.maxQn : 120, fnval: 4048 });
+      } catch (e) {
+        log('取流失败：' + e.message, 'bad');
+      }
+      if (r && r.data) {
+        ctx = r.ctx || ctx;
+        data = r.data;
+        render();
+      }
+      const a = pickAudio();
+      if (!a) {
+        log('这条视频没有分离音轨，改为下载整段再提取…');
+        submitting = false;
+        setBusy(false);
+        const title = safeName(ctx ? ctx.title : 'bilibili');
+        await doSingleFile();
+        log('提取音频：ffmpeg -i "' + title + '.mp4" -vn -c:a copy "' + title + '.m4a"');
+        return;
+      }
+
+      const title = safeName((r && r.ctx && r.ctx.title) || (ctx && ctx.title) || 'bilibili');
+      const name = title + '_音频.m4a';
+      const saveUrls = orderForPageSave(a.urls);
+      log('音轨（' + (AUDIO_NAME[a.id] || '音频') + '）共 ' + saveUrls.length + ' 条线路：' + hostList(saveUrls));
+
+      /* 1) 页内保存：不需要 Referer，且能自己校验内容，优先走这条 */
+      try {
+        await saveStreamInPage({ kind: 'audio', urls: saveUrls }, name);
+        return;
+      } catch (e) {
+        log('页内保存没成功：' + e.message, 'bad');
+      }
+
+      /* 2) 下载器通道：由 DNR 补 Referer，upos 源站通常放行 */
+      log('改用下载器通道重试…');
+      const dlUrls = orderForDownload(a.urls);
+      const res = await chrome.runtime.sendMessage({
+        type: 'dl',
+        pageUrl: location.href,
+        items: [{ url: dlUrls[0], urls: dlUrls, filename: name, kind: 'audio' }]
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || '下载未启动');
+      lastFiles.audio = name;
+      log('已交给下载器：' + name, 'ok');
+    } catch (e) {
+      log('下载音频失败：' + e.message + '。可以等一分钟再点一次（CDN 会限流），或先刷新页面换个新地址', 'bad');
+    } finally {
+      submitting = false;
+      setBusy(false);
+    }
+  }
+
+  /* ---------------- ffmpeg 合并命令（自动复制） ---------------- */
   function mergeCmd() {
     const v = lastFiles.video;
     const a = lastFiles.audio;
@@ -588,55 +683,6 @@
       catch (e2) { log('复制失败，手动抄：' + cmd, 'bad'); }
       ta.remove();
     }
-  }
-
-  function buildBat() {
-    const v = pickVideo();
-    const a = pickAudio();
-    if (!v && !a) return '';
-    const vf = v ? streamFilename(v) : '';
-    const af = a ? streamFilename(a) : '';
-    const outName = safeName(ctx ? ctx.title : 'bilibili') + '.mp4';
-    const L = [];
-    L.push('@echo off');
-    L.push('chcp 65001 >nul');
-    L.push('setlocal');
-    L.push('set "REF=https://www.bilibili.com/"');
-    L.push('set "UA=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"');
-    L.push('');
-    L.push('echo 需要系统里有 curl；合并需要 ffmpeg（没有也能下到两个分片文件）');
-    L.push('');
-    if (v) L.push('curl -L --retry 3 -C - -e "%REF%" -A "%UA%" -o "' + vf + '" "' + v.urls[0] + '"');
-    if (a) L.push('curl -L --retry 3 -C - -e "%REF%" -A "%UA%" -o "' + af + '" "' + a.urls[0] + '"');
-    L.push('');
-    if (v && a) {
-      L.push('where ffmpeg >nul 2>nul');
-      L.push('if errorlevel 1 (');
-      L.push('  echo 没找到 ffmpeg，两个分片已下好，自行合并');
-      L.push(') else (');
-      L.push('  ffmpeg -y -i "' + vf + '" -i "' + af + '" -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart "' + outName + '"');
-      L.push('  echo 合并完成：' + outName);
-      L.push(')');
-    }
-    L.push('');
-    L.push('pause');
-    return L.join('\r\n');
-  }
-
-  function exportBat() {
-    const text = buildBat();
-    if (!text) return log('请先选好画面/音轨', 'bad');
-    const name = safeName(ctx ? ctx.title : 'bilibili') + '.bat';
-    const blob = new Blob([text], { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000);
-    log('已导出脚本：' + name + '（放下载目录双击运行）', 'ok');
   }
 
   /* ---------------- 命中 SPA 切 P 时自动失效 ---------------- */

@@ -341,10 +341,69 @@
     }
   }
 
-  /* ---------- 页内 Blob 保存 ---------- */
-  async function blobSave(urls, filename) {
-    var lastErr = null;
+  /* ---------- 探测：这条地址到底是不是音视频 ---------- */
+  function looksLikeMedia(type, head) {
+    if (type && /^(audio|video|application\/octet-stream|application\/mp4|application\/x-flv)/i.test(type)) return true;
+    var sig = '';
+    for (var i = 0; i < Math.min(head.length, 16); i++) sig += String.fromCharCode(head[i]);
+    if (sig.indexOf('ftyp') === 4 || sig.indexOf('ftyp') === 0) return true;
+    if (sig.indexOf('ID3') === 0) return true;
+    if (sig.indexOf('RIFF') === 0) return true;
+    if (sig.indexOf('OggS') === 0) return true;
+    if (sig.indexOf('FLV') === 0) return true;
+    if (sig.indexOf('fLaC') === 0) return true;
+    return false;
+  }
+
+  async function probeStream(urls) {
+    var out = [];
     for (var i = 0; i < urls.length; i++) {
+      var u = urls[i];
+      var item = { url: u, index: i, ok: false, status: 0, type: '', media: false, html: false, error: '' };
+      try {
+        var res = await fetch(u, {
+          credentials: 'omit',
+          referrer: location.href,
+          referrerPolicy: 'unsafe-url',
+          cache: 'no-store',
+          headers: { Range: 'bytes=0-2047' }
+        });
+        item.status = res.status;
+        item.type = (res.headers.get('content-type') || '').split(';')[0].trim();
+        var buf = new Uint8Array(await res.arrayBuffer());
+        var head = buf.subarray(0, 64);
+        item.media = res.ok && looksLikeMedia(item.type, head);
+        item.html = /text\/html/i.test(item.type) || (buf.length > 20 && String.fromCharCode(head[0], head[1]).toLowerCase() === '<!');
+        item.ok = res.ok;
+      } catch (e) {
+        item.error = (e && e.message) || String(e);
+      }
+      out.push(item);
+    }
+    return out;
+  }
+
+  /* ---------- 页内 Blob 保存 ---------- */
+  function hostOfUrl(u) {
+    try {
+      return new URL(u, location.href).host || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function statusText(status) {
+    if (status === 403) return 'HTTP 403（防盗链拒绝）';
+    if (status === 567) return 'HTTP 567（该 CDN 限流拒收）';
+    if (status === 412) return 'HTTP 412（风控拦截）';
+    if (status === 404) return 'HTTP 404（地址已过期）';
+    return 'HTTP ' + status;
+  }
+
+  async function blobSave(urls, filename) {
+    var errs = [];
+    for (var i = 0; i < urls.length; i++) {
+      var host = hostOfUrl(urls[i]) || ('线路' + (i + 1));
       try {
         var res = await fetch(urls[i], {
           credentials: 'omit',
@@ -352,7 +411,9 @@
           referrerPolicy: 'unsafe-url',
           cache: 'no-store'
         });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (!res.ok) throw new Error(statusText(res.status));
+        var ctype = (res.headers.get('content-type') || '').split(';')[0].trim();
+        if (/text\/html/i.test(ctype)) throw new Error('返回的是网页（' + ctype + '）');
         var total = Number(res.headers.get('content-length') || 0);
         var reader = res.body.getReader();
         var chunks = [];
@@ -371,6 +432,14 @@
           }
         }
         var blob = new Blob(chunks, { type: 'video/mp4' });
+        if (chunks.length) {
+          var first = new Uint8Array(chunks[0]).subarray(0, 64);
+          var st = '';
+          for (var k = 0; k < first.length; k++) st += String.fromCharCode(first[k]);
+          if (/^\s*<(!doctype|html|head|body)/i.test(st)) {
+            throw new Error('返回的是网页（错误页）');
+          }
+        }
         var a = document.createElement('a');
         var objUrl = URL.createObjectURL(blob);
         a.href = objUrl;
@@ -379,13 +448,15 @@
         document.body.appendChild(a);
         a.click();
         setTimeout(function () { a.remove(); URL.revokeObjectURL(objUrl); }, 60000);
-        return { filename: filename, bytes: blob.size, via: 'blob' };
+        return { filename: filename, bytes: blob.size, via: 'blob', host: host };
       } catch (e) {
-        lastErr = e;
-        log('线路 ' + (i + 1) + ' 失败：' + ((e && e.message) || e));
+        var msg = (e && e.message) || String(e);
+        errs.push(host + '→' + msg);
+        log('线路 ' + (i + 1) + '/' + urls.length + '「' + host + '」不可用：' + msg);
       }
     }
-    throw new Error('页内保存失败：' + ((lastErr && lastErr.message) || '全部地址不可用') + '（多为 CDN 的 CORS 限制，改用下载器路径或 .bat 脚本）');
+    throw new Error((errs.length ? errs.join('；') : '没有可用地址') +
+      '。这通常是 CDN 限流或防盗链，等一分钟再点一次，或刷新页面换一批新地址');
   }
 
   /* ---------- 消息分发 ---------- */
@@ -403,6 +474,10 @@
         var ctx = getContext();
         var raw = await resolvePlayInfo(payload);
         return reply(id, { ctx: ctx, data: normalize(raw, ctx) });
+      }
+      if (type === 'probe') {
+        var pr = await probeStream(payload.urls || []);
+        return reply(id, { items: pr });
       }
       if (type === 'blobsave') {
         var r = await blobSave(payload.urls || [], payload.filename || 'bilibili.m4s');

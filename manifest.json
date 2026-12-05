@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "B站视频下载器 · Edge",
+  "version": "1.0.0",
+  "description": "在 B 站视频页一键解析并下载 DASH 音视频流，支持画质/音质选择、单文件 MP4、ffmpeg 合并命令一键复制。",
+  "minimum_chrome_version": "111",
+  "permissions": [
+    "downloads",
+    "storage",
+    "tabs",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "*://*.bilibili.com/*",
+    "*://*.bilivideo.com/*",
+    "*://*.bilivideo.cn/*",
+    "*://*.akamaized.net/*",
+    "*://*.hdslb.com/*",
+    "*://*.szbdyd.com/*",
+    "*://*.biliapi.net/*",
+    "*://*.mountaintoys.cn/*",
+    "*://*.bilicdn.com/*",
+    "*://*.bilivideo.net/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "B站视频下载器",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.bilibili.com/video/*",
+        "*://www.bilibili.com/bangumi/play/*",
+        "*://www.bilibili.com/list/*",
+        "*://www.bilibili.com/medialist/play/*",
+        "*://www.bilibili.com/cheese/play/*"
+      ],
+      "js": ["content/page-hook.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.bilibili.com/video/*",
+        "*://www.bilibili.com/bangumi/play/*",
+        "*://www.bilibili.com/list/*",
+        "*://www.bilibili.com/medialist/play/*",
+        "*://www.bilibili.com/cheese/play/*"
+      ],
+      "js": ["content/content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

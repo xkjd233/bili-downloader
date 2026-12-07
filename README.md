@@ -45,7 +45,9 @@ node scripts/build-zip.js   # 可选：先打个包看看
 1. 打开任意 B 站视频页，右下角出现粉色「下载」按钮，点开面板；
 2. 面板会自动解析当前分 P，列出全部画质与音轨；
 3. 点 **下载 MP4** → 下载栏出现 `<标题>.mp4`，完成即可播放；
-4. 只想听声音就点 **只下载音频** → 得到 `<标题>_音频.m4a`。
+4. 只想听声音就点 **只下载音频** → 得到 `<标题>_音频_<档位>.m4a`（无损轨是 `.flac`）。
+
+**音轨按你选的那一档下**：面板里选了 Hi-Res 无损 / 杜比 / 64K / 132K / 192K，点「只下载音频」就下这一档；重新取流换 token 时也会把同一档找回来，不会悄悄换成默认档。真没返回时会明确说一句「你选的 X 这次没返回，改用 Y」。
 
 遇到 B 站只提供 DASH 分流（没有合并直链）的稿件，第 3 步会变成下画面 + 声音两个文件，同时**合并命令已经自动复制**，下完直接粘到终端即可：
 
@@ -120,6 +122,8 @@ bili-downloader/
 ├── background.js          DNR 规则 + 下载调度 + 换线路重试
 ├── content/
 │   ├── page-hook.js       主世界桥接：WBI、playurl、流归一化、线路探测、页内保存
+│   ├── urlorder.js        线路分类与排序（按通道区分优先级）
+│   ├── streampick.js      流身份串与重定位（换 token 后仍找回同一档）
 │   └── content.js         右下角面板（Shadow DOM）
 ├── popup/                 工具栏设置页
 ├── icons/                 16 / 32 / 48 / 128
@@ -137,21 +141,39 @@ bili-downloader/
 
 ```bash
 node scripts/check.js      # 语法 + manifest 引用完整性
-node test/selfcheck.js     # MD5 向量、分 P 解析、流归一化
+node test/selfcheck.js     # MD5 向量、分 P 解析、流归一化、线路排序、音轨选择保活
 node test/live-probe.js    # 线上探针：签名是否被接受、CDN 是否要 Referer
 node scripts/build-zip.js  # 产出 dist/bili-downloader-<version>.zip
+node scripts/bump-version.js 1.1.2   # 同步 manifest.json 与 package.json 的版本号
 ```
 
-打一个版本：
+打一个版本（一键脚本，Windows 双击或命令行）：
+
+```bat
+release.bat 1.1.2 "fix: 音频线路重试"
+```
+
+它依次做：同步 `manifest.json` / `package.json` 版本号 → `check.js` → `selfcheck.js` → 打包到 `dist/` → 提交 → 打 tag → 推 `main` 与 tag。推上去后 `.github/workflows/release.yml` 会自动创建 Release 并挂上 zip。
+
+手动等价操作：
 
 ```bash
-# 改 manifest.json 的 version → 提交 → 打 tag 推上去，CI 会自动发 Release
-git tag v1.2.0 && git push origin v1.2.0
+node scripts/bump-version.js 1.1.2   # 只改版本号
+git add -A && git commit -m "release v1.1.2"
+git tag v1.1.2
+git push origin main v1.1.2          # tag 必须单独推，否则不会触发发版
 ```
+
+> CI 发版需要在仓库 `Settings → Actions → General → Workflow permissions` 里选中 **Read and write permissions**，否则 `release.yml` 建不了 Release。
 
 细节见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 更新日志
+
+### v1.1.2
+- 「只下载音频」按你选的音轨档位下载，换 token 重新取流后也不会回落到默认档（选 Hi-Res 就是 Hi-Res，选 64K 就是 64K）
+- 面板刷新保留上次选择；选的那档确实没返回时，日志明说改用了哪一档
+- 文件名带档位（`_音频_Hi-Res无损.flac` / `_音频_192K 高.m4a`），无损轨存成 `.flac`
 
 ### v1.1.1
 
@@ -164,7 +186,7 @@ git tag v1.2.0 && git push origin v1.2.0
 - 取流前逐条探测 CDN 线路，只认状态 2xx 且类型/魔数确实是音视频的地址，`text/html` 与 `<html>` 错误页直接淘汰
 - 音轨优先走页内 `fetch` + `Blob` 保存，文件名与内容都由扩展把关
 - 下载完成后若文件名是 `.htm` / `.html`，判定为错误页并自动改用备用通道
-- 线路排序改为上游镜像 `upos-*` 优先，P2P 边缘节点靠后
+- 线路排序改为上游镜像 `upos-*` 优先，P2P 边缘节点靠后（v1.1.1 起改为按通道区分：页内保存优先 P2P，下载器优先 `upos`）
 
 ### v1.0.0
 

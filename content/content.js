@@ -49,6 +49,16 @@
   let prefs = Object.assign({}, PREF_DEFAULT);
   let submitting = false;
 
+  /* 用户手动选过的档位：重新取流（换 token）后要按它恢复，不能被默认值顶掉 */
+  let chosenVideoSig = '';
+  let chosenAudioSig = '';
+
+  const PK = (typeof window !== 'undefined' && window.BILI_PICK) || null;
+  const sigOf = (s) => (PK ? PK.sig(s) : s ? s.kind + ':' + s.id : '');
+  const resolveStream = (list, want) => (PK ? PK.resolve(list, want) : null);
+  const audioName = (s) => (PK ? PK.audioName(s) : AUDIO_NAME[s.id] || '音频');
+  const audioExt = (s) => (PK ? PK.audioExt(s) : '.m4a');
+
   /* ---------------- 与页面脚本通信 ---------------- */
   window.addEventListener('message', (ev) => {
     const m = ev.data;
@@ -217,6 +227,14 @@
     root.querySelector('.x').addEventListener('click', () => ui.panel.classList.add('hidden'));
     ui.btnMp4.addEventListener('click', doSingleFile);
     ui.btnAudio.addEventListener('click', doAudioOnly);
+    ui.vsel.addEventListener('change', () => {
+      const s = pickVideo();
+      if (s) chosenVideoSig = sigOf(s);
+    });
+    ui.asel.addEventListener('change', () => {
+      const s = pickAudio();
+      if (s) chosenAudioSig = sigOf(s);
+    });
 
     document.documentElement.appendChild(host);
     return ui;
@@ -327,7 +345,10 @@
         o.value = String(vids.indexOf(v));
         ui.vsel.appendChild(o);
       });
-      ui.vsel.value = String(pickDefaultVideoIndex(vids));
+      const keepV = vids.findIndex((v) => sigOf(v) === chosenVideoSig);
+      const vIdx = keepV >= 0 ? keepV : pickDefaultVideoIndex(vids);
+      ui.vsel.value = String(vIdx);
+      chosenVideoSig = sigOf(vids[vIdx]);
     }
 
     ui.asel.innerHTML = '';
@@ -337,6 +358,7 @@
       o.textContent = '（无可选音轨）';
       o.value = '-1';
       ui.asel.appendChild(o);
+      chosenAudioSig = '';
     } else {
       auds.forEach((a, i) => {
         const o = document.createElement('option');
@@ -344,7 +366,10 @@
         o.value = String(i);
         ui.asel.appendChild(o);
       });
-      ui.asel.value = String(pickDefaultAudioIndex(auds));
+      const keepA = auds.findIndex((a) => sigOf(a) === chosenAudioSig);
+      const aIdx = keepA >= 0 ? keepA : pickDefaultAudioIndex(auds);
+      ui.asel.value = String(aIdx);
+      chosenAudioSig = sigOf(auds[aIdx]);
     }
 
     ui.hint.textContent = hintText();
@@ -375,13 +400,17 @@
   function pickVideo() {
     const vids = sortVideos();
     const i = parseInt(ui.vsel.value, 10);
-    return Number.isInteger(i) && i >= 0 && vids[i] ? vids[i] : null;
+    const v = Number.isInteger(i) && i >= 0 && vids[i] ? vids[i] : null;
+    if (v) chosenVideoSig = sigOf(v);
+    return v;
   }
 
   function pickAudio() {
     const auds = sortAudios();
     const i = parseInt(ui.asel.value, 10);
-    return Number.isInteger(i) && i >= 0 && auds[i] ? auds[i] : null;
+    const a = Number.isInteger(i) && i >= 0 && auds[i] ? auds[i] : null;
+    if (a) chosenAudioSig = sigOf(a);
+    return a;
   }
 
   function streamFilename(s) {
@@ -490,7 +519,7 @@
     if (!target) return;
     try {
       const name = target.kind === 'audio'
-        ? safeName(ctx ? ctx.title : 'bilibili') + '_音频.m4a'
+        ? safeName(ctx ? ctx.title : 'bilibili') + '_音频_' + safeName(audioName(target)) + audioExt(target)
         : streamFilename(target);
       await saveStreamInPage(target, name);
     } catch (e) {
@@ -598,6 +627,11 @@
     submitting = true;
     setBusy(true);
     try {
+      /* 先把用户当前选的那一档记下来：id + 编码，跟 URL 无关 */
+      const before = pickAudio();
+      const wantSig = before ? sigOf(before) : chosenAudioSig;
+      const wantName = before ? audioLabel(before) : '';
+
       /* 每次重新取一次 playurl：URL 里的 deadline/签名只在短时间内有效，
          复用页面加载时那批地址，正是 403 / 567 最常见的成因 */
       log('正在重新取音轨地址（换一批新 token）…');
@@ -610,9 +644,14 @@
       if (r && r.data) {
         ctx = r.ctx || ctx;
         data = r.data;
+        chosenAudioSig = wantSig;
         render();
       }
-      const a = pickAudio();
+
+      /* 按记住的身份把它从新列表里找回来；只有真的没了才回落到默认档（并说清楚） */
+      const auds = sortAudios();
+      const hit = wantSig ? resolveStream(auds, wantSig) : null;
+      const a = hit || pickAudio() || auds[0] || null;
       if (!a) {
         log('这条视频没有分离音轨，改为下载整段再提取…');
         submitting = false;
@@ -622,11 +661,15 @@
         log('提取音频：ffmpeg -i "' + title + '.mp4" -vn -c:a copy "' + title + '.m4a"');
         return;
       }
+      if (!hit && wantSig) {
+        log('你选的「' + (wantName || '音轨') + '」这次没返回（多为账号权限或该轨不可用），改用「' + audioLabel(a) + '」', 'bad');
+      }
+      chosenAudioSig = sigOf(a);
 
       const title = safeName((r && r.ctx && r.ctx.title) || (ctx && ctx.title) || 'bilibili');
-      const name = title + '_音频.m4a';
+      const name = title + '_音频_' + safeName(audioName(a)) + audioExt(a);
       const saveUrls = orderForPageSave(a.urls);
-      log('音轨（' + (AUDIO_NAME[a.id] || '音频') + '）共 ' + saveUrls.length + ' 条线路：' + hostList(saveUrls));
+      log('音轨（' + audioLabel(a) + '）共 ' + saveUrls.length + ' 条线路：' + hostList(saveUrls));
 
       /* 1) 页内保存：不需要 Referer，且能自己校验内容，优先走这条 */
       try {

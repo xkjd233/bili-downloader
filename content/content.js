@@ -532,9 +532,20 @@
     log('备用通道保存：' + filename + '（整段读进内存后落盘）');
     const r = await callPage('blobsave', { urls: s.urls, filename: filename }, 30 * 60 * 1000);
     log('✔ 备用通道保存完成：' + r.filename + '（' + (r.bytes / 1048576).toFixed(1) + ' MB）', 'ok');
+    if (r.note) log('容器已就地转成设备能直接认的格式：' + r.note, 'ok');
+    if (s.kind === 'audio' && r.container === 'fmp4') audioDeviceHint();
     if (s.kind === 'video') lastFiles.video = r.filename;
     if (s.kind === 'audio') lastFiles.audio = r.filename;
     return r;
+  }
+
+  /* 兜底提示：只有重排没生效（比如页面里拿不到 mp4fix）时才会走到这里 */
+  let audioHinted = false;
+  function audioDeviceHint() {
+    if (audioHinted) return;
+    audioHinted = true;
+    log('提示：B 站音轨是分片 MP4（moov 里的时长是 0），有些播放器/音箱会报「格式不支持」。', 'bad');
+    log('这次没能自动重排，可用 tools\\fix-for-device.bat 把文件拖上去转成标准 m4a（或原生 flac）。', 'bad');
   }
 
   /* ---------------- 挑一条真能下出音视频的地址 ---------------- */

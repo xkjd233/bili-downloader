@@ -65,9 +65,11 @@
     return AUDIO_NAME[num(s.id)] || (Math.round(num(s.bandwidth) / 1000) + 'K');
   }
 
-  /* 无损 FLAC 存成 .flac，其余（含杜比）用 .m4a */
+  /* 扩展名必须等于真实容器：B 站「无损」是 FLAC 封在 MP4 里（头是 ftyp），
+     叫 .flac 会被只认原生 FLAC 的设备判成「格式不支持」。
+     只有页内嗅到 fLaC 魔数（nativeFlac）时才用 .flac。 */
   function audioExt(s) {
-    return s && s.flac ? '.flac' : '.m4a';
+    return s && s.nativeFlac ? '.flac' : '.m4a';
   }
 
   return { sig, sameTrack, resolve, audioName, audioExt, AUDIO_NAME };

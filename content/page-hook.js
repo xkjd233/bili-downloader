@@ -400,6 +400,47 @@
     return 'HTTP ' + status;
   }
 
+  /* 在字节流里找四字节标记（moov / moof / ftyp…） */
+  function findTag(u8, tag, limit) {
+    var t0 = tag.charCodeAt(0), t1 = tag.charCodeAt(1), t2 = tag.charCodeAt(2), t3 = tag.charCodeAt(3);
+    var end = Math.min(u8.length - 4, limit || u8.length);
+    for (var i = 0; i <= end; i++) {
+      if (u8[i] === t0 && u8[i + 1] === t1 && u8[i + 2] === t2 && u8[i + 3] === t3) return i;
+    }
+    return -1;
+  }
+
+  /* 认容器：原生 FLAC / 普通 MP4 / 分片 MP4（B 站 DASH 的老毛病）。
+     文件名跟着真实容器走，避免「.flac 里装的是 ftyp」这种让设备直接拒收的情况。 */
+  function sniffContainer(chunks, filename) {
+    var name = filename || 'bilibili.bin';
+    var container = '未知';
+    var html = false;
+    if (!chunks || !chunks.length) return { name: name, container: container, html: html };
+
+    var firstRaw = chunks[0] instanceof Uint8Array ? chunks[0] : new Uint8Array(chunks[0]);
+    var head = firstRaw.subarray(0, 16);
+    var magic = '';
+    for (var k = 0; k < head.length; k++) magic += String.fromCharCode(head[k]);
+    if (/^\s*<(!doctype|html|head|body)/i.test(magic)) html = true;
+
+    if (magic.indexOf('fLaC') === 0) {
+      container = 'flac';
+      name = name.replace(/\.(m4a|m4s|mp4|flac)$/i, '') + '.flac';
+    } else if (magic.substr(4, 4) === 'ftyp') {
+      name = name.replace(/\.flac$/i, '.m4a');
+      var frag = false;
+      var budget = 3 * 1048576;
+      for (var c = 0; c < chunks.length && budget > 0; c++) {
+        var u8 = chunks[c] instanceof Uint8Array ? chunks[c] : new Uint8Array(chunks[c]);
+        if (findTag(u8, 'moof') >= 0) { frag = true; break; }
+        budget -= u8.length;
+      }
+      container = frag ? 'fmp4' : 'mp4';
+    }
+    return { name: name, container: container, html: html };
+  }
+
   async function blobSave(urls, filename) {
     var errs = [];
     for (var i = 0; i < urls.length; i++) {
@@ -431,24 +472,54 @@
               (total ? (' / ' + (total / 1048576).toFixed(1) + 'MB') : ''));
           }
         }
-        var blob = new Blob(chunks, { type: 'video/mp4' });
-        if (chunks.length) {
-          var first = new Uint8Array(chunks[0]).subarray(0, 64);
-          var st = '';
-          for (var k = 0; k < first.length; k++) st += String.fromCharCode(first[k]);
-          if (/^\s*<(!doctype|html|head|body)/i.test(st)) {
-            throw new Error('返回的是网页（错误页）');
+        var totalBytes = 0;
+        for (var ci = 0; ci < chunks.length; ci++) totalBytes += chunks[ci].length;
+        var merged = new Uint8Array(totalBytes);
+        var at = 0;
+        for (var cj = 0; cj < chunks.length; cj++) {
+          merged.set(chunks[cj], at);
+          at += chunks[cj].length;
+        }
+
+        var info = sniffContainer([merged], filename);
+        if (info.html) throw new Error('返回的是网页（错误页）');
+
+        /* 分片 MP4 / FLAC-in-MP4 → 就地重排成标准容器：音箱、车机、U 盘播放器才认 */
+        var fixer = typeof window !== 'undefined' ? window.BILI_MP4FIX : null;
+        var flacInMp4 = info.container !== 'flac' &&
+          findTag(merged.subarray(0, Math.min(merged.length, 262144)), 'fLaC') >= 0;
+        var fixNote = '';
+        if (fixer && (info.container === 'fmp4' || flacInMp4)) {
+          try {
+            var fixed = fixer.remux(merged);
+            if (fixed && fixed.data && fixed.data.length) {
+              merged = fixed.data;
+              fixNote = fixed.note || '';
+              if (fixed.kind === 'flac') {
+                info.name = info.name.replace(/\.(m4a|mp4|m4s)$/i, '') + '.flac';
+                info.container = 'flac';
+              } else {
+                info.container = 'mp4';
+              }
+              log('已就地转成标准容器：' + fixed.note);
+            }
+          } catch (e2) {
+            log('容器重排失败，保留原始分片：' + ((e2 && e2.message) || e2));
           }
         }
+
+        var mime = info.container === 'flac' ? 'audio/flac'
+          : (/\.mp4$/i.test(info.name) ? 'video/mp4' : 'audio/mp4');
+        var blob = new Blob([merged], { type: mime });
         var a = document.createElement('a');
         var objUrl = URL.createObjectURL(blob);
         a.href = objUrl;
-        a.download = filename;
+        a.download = info.name;
         a.style.display = 'none';
         document.body.appendChild(a);
         a.click();
         setTimeout(function () { a.remove(); URL.revokeObjectURL(objUrl); }, 60000);
-        return { filename: filename, bytes: blob.size, via: 'blob', host: host };
+        return { filename: info.name, bytes: blob.size, via: 'blob', host: host, container: info.container, note: fixNote };
       } catch (e) {
         var msg = (e && e.message) || String(e);
         errs.push(host + '→' + msg);
@@ -488,5 +559,5 @@
   });
 
   /* 本地自测出口（不影响线上逻辑） */
-  window.__BILI_DL_HOOK_API__ = { md5: md5, getContext: getContext, normalize: normalize, wbiSign: wbiSign, getMixinKey: getMixinKey };
+  window.__BILI_DL_HOOK_API__ = { md5: md5, getContext: getContext, normalize: normalize, wbiSign: wbiSign, getMixinKey: getMixinKey, sniff: sniffContainer };
 })();
